@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Gerador Neon de Senhas — ZIP & WebWorkers</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --bg:#04140b; --panel:#052416; --neon:#00ff7f; --muted:#9ae6b4; --accent:#03dac6;
+    --glass: rgba(255,255,255,0.03);
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,#00110a 0%, #04140b 100%);font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:var(--neon)}
+  .wrap{max-width:980px;margin:28px auto;padding:20px;}
+  .card{background:linear-gradient(90deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border:1px solid rgba(0,255,127,0.06);padding:18px;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,0.6)}
+  h1{margin:0 0 8px;font-size:20px;color:var(--neon)}
+  p.lead{margin:6px 0 16px;color:var(--muted)}
+  .grid{display:grid;grid-template-columns:1fr 360px;gap:18px}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+  input[type=number], select, textarea{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(0,255,127,0.08);background:transparent;color:var(--neon)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  button{background:transparent;border:1px solid rgba(0,255,127,0.14);color:var(--neon);padding:10px 12px;border-radius:8px;cursor:pointer}
+  button.primary{background:linear-gradient(90deg, rgba(0,255,127,0.06), rgba(3,218,198,0.04));border-color:rgba(0,255,127,0.28)}
+  button.warn{border-color:#ff6b6b;color:#ffb3b3}
+  .preview{background:#001a12;padding:12px;border-radius:8px;max-height:420px;overflow:auto;border:1px solid rgba(0,255,127,0.04)}
+  .progress{height:14px;background:rgba(255,255,255,0.03);border-radius:999px;overflow:hidden;border:1px solid rgba(0,255,127,0.05)}
+  .progress > i{display:block;height:100%;background:linear-gradient(90deg,var(--neon),var(--accent));width:0%}
+  .small{font-size:13px;color:var(--muted)}
+  .checkbox-row{display:flex;gap:8px;flex-wrap:wrap}
+  .file-list{font-size:13px;color:var(--muted);margin-top:8px}
+  .footer{margin-top:12px;font-size:13px;color:var(--muted)}
+  .top-row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="top-row">
+      <div>
+        <h1>Gerador Neon — senhas, ZIP & Web Workers</h1>
+        <p class="lead">Gere muitas senhas (1M/10M) usando Web Workers, baixe tudo em ZIP com arquivos por parte. Use com cuidado — pode consumir memória/CPU.</p>
+      </div>
+      <div class="small">Tema: <strong style="color:var(--neon)">Neon Hacker</strong></div>
+    </div>
+
+    <div class="grid" style="margin-top:12px">
+      <div>
+        <label>Comprimento (chars)</label>
+        <input id="length" type="number" value="16" min="4" max="256">
+
+        <label style="margin-top:12px">Quantidade total</label>
+        <input id="total" type="number" value="1000000" min="1" max="10000000">
+
+        <label style="margin-top:12px">Preset rápido</label>
+        <div class="controls">
+          <button onclick="setPreset(1000)">1k</button>
+          <button onclick="setPreset(10000)">10k</button>
+          <button onclick="setPreset(100000)">100k</button>
+          <button onclick="setPreset(1000000)" class="primary">1M</button>
+          <button onclick="setPreset(10000000)" class="warn">10M</button>
+        </div>
+
+        <label style="margin-top:12px">Workers (Web Workers)</label>
+        <input id="workers" type="number" value="4" min="1" max="16">
+
+        <label style="margin-top:12px">Gerar em múltiplos arquivos (partes)</label>
+        <input id="parts" type="number" value="4" min="1" max="200">
+
+        <label style="margin-top:12px">Chunck flush (linhas por flush para ZIP)</label>
+        <input id="flushSize" type="number" value="10000" min="100" max="200000">
+
+        <label style="margin-top:12px">Caracteres permitidos</label>
+        <div class="checkbox-row">
+          <label><input id="chkLower" type="checkbox" checked> a-z</label>
+          <label><input id="chkUpper" type="checkbox" checked> A-Z</label>
+          <label><input id="chkDigits" type="checkbox" checked> 0-9</label>
+          <label><input id="chkSymbols" type="checkbox" checked> Símbolos</label>
+        </div>
+
+        <label style="margin-top:12px">Símbolos custom (após marcar Símbolos)</label>
+        <input id="customSymbols" type="text" value="!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~">
+
+        <div style="margin-top:14px" class="controls">
+          <button id="startBtn" class="primary" onclick="startGen()">Gerar</button>
+          <button id="stopBtn" style="display:none" onclick="stopGen()">Parar</button>
+          <button onclick="copyAll()">Copiar todas</button>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div class="small">Progresso global</div>
+          <div class="progress" style="margin-top:6px"><i id="progressBar"></i></div>
+          <div class="small" id="progressText">0 / 0</div>
+        </div>
+
+        <div class="footer">Aviso: gerar milhões de senhas no navegador pode consumir muita memória e CPU. Prefira executar em servidor local com scripts em Python para volumes gigantes.</div>
+      </div>
+
+      <div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div style="flex:1"><label>Prévia (últimas 200 linhas)</label></div>
+          <div style="text-align:right"><button id="downloadZip" style="display:none" onclick="downloadZip()">Baixar ZIP</button></div>
+        </div>
+        <div id="preview" class="preview"></div>
+        <div class="file-list" id="fileList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// Worker source as string (we create Blob URL)
+const workerSrc = `
+self.onmessage = function(e){
+  const {id, count, length, charset, chunkSize, startIdx} = e.data;
+  const out = [];
+  function randChar() { return charset[Math.floor(Math.random()*charset.length)]; }
+  let produced=0;
+  let batch = [];
+  while(produced < count){
+    for(let i=0;i<Math.min(chunkSize, count-produced);i++){
+      let s='';
+      for(let j=0;j<length;j++) s+=randChar();
+      batch.push(s);
+    }
+    produced += batch.length;
+    // send chunk back
+    self.postMessage({id, chunk: batch});
+    batch = [];
+  }
+  // signal done
+  self.postMessage({id, done:true});
+  self.close();
+};
+`;
+
+let workerBlob = new Blob([workerSrc], {type: 'application/javascript'});
+let workerUrl = URL.createObjectURL(workerBlob);
+
+let running = false;
+let workers = [];
+let totalToGen = 0;
+let totalProduced = 0;
+let partWriters = []; // metadata for parts
+let zip = null;
+let partsCount = 1;
+let flushSize = 10000;
+let previewLines = [];
+
+function setPreset(n){ document.getElementById('total').value = n; }
+
+function buildCharset(){
+  let s='';
+  if(document.getElementById('chkLower').checked) s += 'abcdefghijklmnopqrstuvwxyz';
+  if(document.getElementById('chkUpper').checked) s += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  if(document.getElementById('chkDigits').checked) s += '0123456789';
+  if(document.getElementById('chkSymbols').checked) s += document.getElementById('customSymbols').value || '';
+  if(!s) s='abcdefghijklmnopqrstuvwxyz0123456789';
+  return s;
+}
+
+function resetState(){
+  // reset
+  totalProduced = 0;
+  previewLines = [];
+  document.getElementById('preview').innerHTML = '';
+  document.getElementById('fileList').textContent = '';
+  document.getElementById('progressBar').style.width = '0%';
+  document.getElementById('progressText').textContent = '0 / 0';
+  zip = new JSZip();
+  partWriters = [];
+}
+
+async function startGen(){
+  if(running) return;
+  const length = parseInt(document.getElementById('length').value,10);
+  const total = parseInt(document.getElementById('total').value,10);
+  const workerCount = parseInt(document.getElementById('workers').value,10);
+  partsCount = parseInt(document.getElementById('parts').value,10) || 1;
+  flushSize = parseInt(document.getElementById('flushSize').value,10) || 10000;
+
+  const charset = buildCharset();
+  if(charset.length < 2){ alert('Charset muito pequeno'); return; }
+
+  // simple safety cap warnings
+  if(total > 10000000){ if(!confirm('Você pediu mais de 10 milhões — isso pode travar o navegador. Continuar?')) return; }
+
+  running = true;
+  document.getElementById('startBtn').style.display='none';
+  document.getElementById('stopBtn').style.display='inline-block';
+  resetState();
+
+  totalToGen = total;
+  // prepare parts metadata: we will cycle parts, generating many chunk files per part
+  for(let p=0;p<partsCount;p++){
+    partWriters[p] = {chunks:0, files:[]};
+  }
+
+  // spawn workers
+  let perWorker = Math.floor(total / workerCount);
+  let leftover = total % workerCount;
+  workers = [];
+
+  for(let i=0;i<workerCount;i++){
+    let cnt = perWorker + (i<leftover?1:0);
+    const w = new Worker(workerUrl);
+    w.onmessage = (ev)=> handleWorkerMessage(ev.data);
+    w.postMessage({id:i, count:cnt, length, charset, chunkSize: Math.min(flushSize, 50000), startIdx:0});
+    workers.push(w);
+  }
+}
+
+function stopGen(){
+  running = false;
+  // terminate workers
+  for(const w of workers) try{ w.terminate(); }catch(e){}
+  workers = [];
+  document.getElementById('startBtn').style.display='inline-block';
+  document.getElementById('stopBtn').style.display='none';
+}
+
+async function handleWorkerMessage(msg){
+  if(!running) return;
+  if(msg.done){
+    // check if all workers done
+    // no explicit counter here; we'll rely on totals
+    // when totalProduced >= totalToGen we'll finish
+    checkFinish();
+    return;
+  }
+  const chunk = msg.chunk; // array of strings
+  // append chunk lines to preview (keep last 200 lines)
+  for(const line of chunk){
+    previewLines.push(line);
+    if(previewLines.length > 200) previewLines.shift();
+  }
+  updatePreview();
+
+  // add chunk to zip as a new small file for a rotating part
+  // choose part index by round-robin of produced count
+  for(let i=0;i<chunk.length;i++){
+    const currentIndex = (totalProduced + i) % partsCount;
+    if(!partWriters[currentIndex].buffer) partWriters[currentIndex].buffer = [];
+    partWriters[currentIndex].buffer.push(chunk[i]);
+    // if buffer reaches flushSize, flush to a file blob inside zip
+    if(partWriters[currentIndex].buffer.length >= flushSize){
+      const arr = partWriters[currentIndex].buffer.splice(0, partWriters[currentIndex].buffer.length);
+      const blob = new Blob([arr.join('\n') + '\n'], {type:'text/plain'});
+      const fileName = `part_${String(currentIndex).padStart(4,'0')}_chunk_${String(partWriters[currentIndex].chunks).padStart(6,'0')}.txt`;
+      zip.file(fileName, blob);
+      partWriters[currentIndex].files.push(fileName);
+      partWriters[currentIndex].chunks++;
+      updateFileList();
+    }
+  }
+
+  totalProduced += chunk.length;
+  updateProgress();
+  checkFinish();
+}
+
+function updatePreview(){
+  const html = previewLines.map(s => escapeHtml(s)).join('<br>');
+  document.getElementById('preview').innerHTML = html;
+}
+
+function updateFileList(){
+  const partsInfo = partWriters.map((p,i)=> `Part ${i}: chunks=${p.chunks} files=${p.files.length}`).join('\n');
+  document.getElementById('fileList').textContent = partsInfo;
+}
+
+function updateProgress(){
+  const pct = Math.min(100, Math.round((totalProduced / totalToGen) * 10000)/100);
+  document.getElementById('progressBar').style.width = pct + '%';
+  document.getElementById('progressText').textContent = `${totalProduced} / ${totalToGen} (${pct}%)`;
+}
+
+function checkFinish(){
+  if(totalProduced >= totalToGen){
+    // flush remaining buffers
+    for(let i=0;i<partWriters.length;i++){
+      const bw = partWriters[i];
+      if(bw && bw.buffer && bw.buffer.length){
+        const arr = bw.buffer.splice(0, bw.buffer.length);
+        const blob = new Blob([arr.join('\n') + '\n'], {type:'text/plain'});
+        const fileName = `part_${String(i).padStart(4,'0')}_chunk_${String(bw.chunks).padStart(6,'0')}.txt`;
+        zip.file(fileName, blob);
+        bw.files.push(fileName);
+        bw.chunks++;
+      }
+    }
+
+    running = false;
+    // show download button
+    document.getElementById('downloadZip').style.display = 'inline-block';
+    document.getElementById('startBtn').style.display='inline-block';
+    document.getElementById('stopBtn').style.display='none';
+    updateFileList();
+    alert('Geração concluída. Clique em "Baixar ZIP" para baixar os arquivos.');
+  }
+}
+
+async function downloadZip(){
+  if(!zip) return;
+  // optionally add a manifest
+  const manifest = {generatedAt: new Date().toISOString(), totalProduced, parts: partWriters.map((p,i)=>({part:i, chunks:p.chunks, files:p.files}))};
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+  document.getElementById('downloadZip').textContent = 'Compactando...';
+  const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE', compressionOptions:{level:6}} , function(metadata){
+    // metadata.percent available
+    document.getElementById('downloadZip').textContent = 'Compactando ' + Math.round(metadata.percent) + '%';
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = `senhas_${totalProduced}.zip`; a.click(); URL.revokeObjectURL(url);
+  document.getElementById('downloadZip').textContent = 'Baixar ZIP';
+}
+
+function escapeHtml(s){ return s.replace(/[&<>\"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+async function copyAll(){
+  if(totalProduced > 500000){ if(!confirm('Copiar mais de 500k linhas para a área pode travar o sistema. Continuar?')) return; }
+  // We will combine all files currently in memory (buffers + preview)
+  const lines = [];
+  // include buffered lines
+  for(const bw of partWriters){ if(bw && bw.buffer) lines.push(...bw.buffer); }
+  // include previewLines
+  lines.push(...previewLines);
+  try{
+    await navigator.clipboard.writeText(lines.join('\n'));
+    alert('Copiado!');
+  }catch(e){ alert('Falha ao copiar (permissão de clipboard).'); }
+}
+
+</script>
+</body>
+</html>
